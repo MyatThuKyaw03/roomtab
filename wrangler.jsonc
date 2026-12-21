@@ -18,6 +18,13 @@
       "migrations_dir": "migrations"
     }
   ],
+  "vars": {
+    "VAPID_SUBJECT": "mailto:thu668865@gmail.com",
+    "VAPID_PUBLIC_KEY": "BFAZQB7YAo2Aamua1-rvDk5iVezsntnNDbPU_v8QEllna9S-qGO_UnsBXDWUe8xjfsJwpO4Jik6UtB7NacnBBmw"
+  },
+  "triggers": {
+    "crons": ["30 2 * * *"]
+  },
   "observability": {
     "enabled": true,
     "logs": {

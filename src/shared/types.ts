@@ -67,11 +67,37 @@ export interface Settlement {
   deletedAt?: number | null;
 }
 
+export type ReminderRepeat = "monthly" | "once" | "yearly";
+
+export interface Reminder {
+  id: string;
+  roomId: string;
+  title: string;
+  repeat: ReminderRepeat;
+  /** Anchor ISO YYYY-MM-DD */
+  dueDate: string;
+  /** Optional estimated amount in minor currency units */
+  amount?: number | null;
+  /**
+   * Latest completed cycle:
+   * - monthly: "YYYY-MM"
+   * - yearly: "YYYY"
+   * - once: "once"
+   */
+  lastCompletedCycle?: string | null;
+  lastCompletedBy?: string | null;
+  lastCompletedAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt?: number | null;
+}
+
 export interface RoomSnapshot {
   room: Room;
   members: Member[];
   expenses: Expense[];
   settlements: Settlement[];
+  reminders: Reminder[];
   serverTime: number;
 }
 
@@ -129,6 +155,24 @@ export type SyncOperation =
         updatedAt: number;
       };
       createdAt: number;
+    }
+  | {
+      opId: string;
+      roomId: string;
+      type: "UPSERT_REMINDER";
+      payload: Reminder;
+      createdAt: number;
+    }
+  | {
+      opId: string;
+      roomId: string;
+      type: "DELETE_REMINDER";
+      payload: {
+        id: string;
+        deletedAt: number;
+        updatedAt: number;
+      };
+      createdAt: number;
     };
 
 export interface BootstrapRoomPayload {
@@ -162,4 +206,9 @@ export interface HolidayApiResponse {
   holidays: Record<string, string>;
   syncedAt: number | null;
   source: "google_ics" | "cache" | "bundled_fallback";
+}
+
+export interface PushConfigResponse {
+  enabled: boolean;
+  publicKey: string | null;
 }

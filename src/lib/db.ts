@@ -4,6 +4,7 @@ import type {
   Expense,
   Member,
   PaydaySettings,
+  Reminder,
   Room,
   Settlement,
   SyncOperation,
@@ -23,6 +24,7 @@ export interface PersistedAppState {
   members: Member[];
   expenses: Expense[];
   settlements: Settlement[];
+  reminders: Reminder[];
   outbox: SyncOperation[];
   lastSyncedAt: number | null;
   paydaySettings: PaydaySettings;
@@ -37,6 +39,7 @@ export const INITIAL_APP_STATE: PersistedAppState = {
   members: [],
   expenses: [],
   settlements: [],
+  reminders: [],
   outbox: [],
   lastSyncedAt: null,
   paydaySettings: DEFAULT_PAYDAY_SETTINGS,
@@ -86,6 +89,7 @@ function hydrateState(raw: Partial<PersistedAppState> | null | undefined): Persi
     members: Array.isArray(raw.members) ? raw.members : [],
     expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
     settlements: Array.isArray(raw.settlements) ? raw.settlements : [],
+    reminders: Array.isArray(raw.reminders) ? raw.reminders : [],
     outbox: Array.isArray(raw.outbox) ? raw.outbox : [],
     lastSyncedAt: raw.lastSyncedAt ?? null,
     paydaySettings: mergedSettings,

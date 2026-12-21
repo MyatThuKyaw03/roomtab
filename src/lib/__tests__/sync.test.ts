@@ -90,6 +90,7 @@ describe("offline-first outbox reconciliation", () => {
         },
       ],
       settlements: [],
+      reminders: [],
       serverTime: 400,
     };
 

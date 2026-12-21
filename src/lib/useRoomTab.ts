@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { todayInYangon } from "../shared/payday";
+import { computeReminderOccurrence } from "../shared/reminders";
 import type {
   CurrencyCode,
   ExpenseCategory,
   ExpenseSplit,
   PaydaySettings,
+  Reminder,
+  ReminderRepeat,
   Room,
   RoomSnapshot,
   SplitType,
@@ -24,6 +27,7 @@ import {
   applyOperationLocally,
   createLocalExpense,
   createLocalMember,
+  createLocalReminder,
   createLocalSettlement,
   generateLocalRoomCode,
   mergeServerSnapshot,
@@ -36,6 +40,8 @@ export type SyncStateKind = "idle" | "syncing" | "error";
 export interface ToastMessage {
   id: number;
   text: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export function useRoomTab() {
@@ -55,13 +61,21 @@ export function useRoomTab() {
   const syncInFlightRef = useRef<boolean>(false);
   const syncQueuedRef = useRef<boolean>(false);
 
-  const showToast = useCallback((text: string) => {
-    const id = Date.now();
-    setToast({ id, text });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.id === id ? null : prev));
-    }, 2800);
-  }, []);
+  const showToast = useCallback(
+    (text: string, action?: { label: string; onClick: () => void }) => {
+      const id = Date.now();
+      setToast({
+        id,
+        text,
+        actionLabel: action?.label,
+        onAction: action?.onClick,
+      });
+      window.setTimeout(() => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+      }, action ? 4500 : 2800);
+    },
+    [],
+  );
 
   const commitState = useCallback(
     (updater: (prev: PersistedAppState) => PersistedAppState) => {
@@ -286,6 +300,7 @@ export function useRoomTab() {
         members,
         expenses: [],
         settlements: [],
+        reminders: [],
         outbox: [],
         lastSyncedAt: null,
       }));
@@ -355,6 +370,7 @@ export function useRoomTab() {
         members,
         expenses: snapshot.expenses,
         settlements: snapshot.settlements,
+        reminders: Array.isArray(snapshot.reminders) ? snapshot.reminders : [],
         outbox: pendingOp ? [pendingOp] : [],
         lastSyncedAt: snapshot.serverTime,
       }));
@@ -382,6 +398,7 @@ export function useRoomTab() {
       members: [],
       expenses: [],
       settlements: [],
+      reminders: [],
       outbox: [],
       lastSyncedAt: null,
     }));
@@ -559,6 +576,134 @@ export function useRoomTab() {
     [enqueueAndApply, showToast],
   );
 
+  const saveReminder = useCallback(
+    (params: {
+      id?: string;
+      createdAt?: number;
+      title: string;
+      repeat: ReminderRepeat;
+      dueDate: string;
+      amount?: number | null;
+      lastCompletedCycle?: string | null;
+      lastCompletedBy?: string | null;
+      lastCompletedAt?: number | null;
+    }) => {
+      const room = stateRef.current.room;
+      if (!room) return;
+      const reminder = createLocalReminder({
+        id: params.id,
+        createdAt: params.createdAt,
+        roomId: room.id,
+        title: params.title.trim(),
+        repeat: params.repeat,
+        dueDate: params.dueDate,
+        amount: params.amount ?? null,
+        lastCompletedCycle: params.lastCompletedCycle ?? null,
+        lastCompletedBy: params.lastCompletedBy ?? null,
+        lastCompletedAt: params.lastCompletedAt ?? null,
+      });
+      enqueueAndApply({
+        opId: crypto.randomUUID(),
+        roomId: room.id,
+        type: "UPSERT_REMINDER",
+        payload: reminder,
+        createdAt: reminder.updatedAt,
+      });
+      showToast(params.id ? "Event updated" : "Event added");
+    },
+    [enqueueAndApply, showToast],
+  );
+
+  const markReminderDone = useCallback(
+    (reminder: Reminder) => {
+      const room = stateRef.current.room;
+      if (!room) return;
+      const occ = computeReminderOccurrence(reminder, todayInYangon());
+      const now = Date.now();
+      const prevCycle = reminder.lastCompletedCycle ?? null;
+      const prevBy = reminder.lastCompletedBy ?? null;
+      const prevAt = reminder.lastCompletedAt ?? null;
+
+      const updated: Reminder = {
+        ...reminder,
+        lastCompletedCycle: occ.cycleKey,
+        lastCompletedBy: stateRef.current.currentMemberId,
+        lastCompletedAt: now,
+        updatedAt: now,
+      };
+      enqueueAndApply({
+        opId: crypto.randomUUID(),
+        roomId: room.id,
+        type: "UPSERT_REMINDER",
+        payload: updated,
+        createdAt: now,
+      });
+
+      showToast(`Done: ${reminder.title}`, {
+        label: "Undo",
+        onClick: () => {
+          const undoNow = Date.now();
+          enqueueAndApply({
+            opId: crypto.randomUUID(),
+            roomId: room.id,
+            type: "UPSERT_REMINDER",
+            payload: {
+              ...updated,
+              lastCompletedCycle: prevCycle,
+              lastCompletedBy: prevBy,
+              lastCompletedAt: prevAt,
+              updatedAt: undoNow,
+            },
+            createdAt: undoNow,
+          });
+          showToast("Undone");
+        },
+      });
+    },
+    [enqueueAndApply, showToast],
+  );
+
+  const reopenReminder = useCallback(
+    (reminder: Reminder) => {
+      const room = stateRef.current.room;
+      if (!room) return;
+      const now = Date.now();
+      const updated: Reminder = {
+        ...reminder,
+        lastCompletedCycle: null,
+        lastCompletedBy: null,
+        lastCompletedAt: null,
+        updatedAt: now,
+      };
+      enqueueAndApply({
+        opId: crypto.randomUUID(),
+        roomId: room.id,
+        type: "UPSERT_REMINDER",
+        payload: updated,
+        createdAt: now,
+      });
+      showToast("Reopened");
+    },
+    [enqueueAndApply, showToast],
+  );
+
+  const deleteReminder = useCallback(
+    (reminderId: string) => {
+      const room = stateRef.current.room;
+      if (!room) return;
+      const now = Date.now();
+      enqueueAndApply({
+        opId: crypto.randomUUID(),
+        roomId: room.id,
+        type: "DELETE_REMINDER",
+        payload: { id: reminderId, deletedAt: now, updatedAt: now },
+        createdAt: now,
+      });
+      showToast("Event deleted");
+    },
+    [enqueueAndApply, showToast],
+  );
+
   const updatePaydaySettings = useCallback(
     (updater: (prev: PaydaySettings) => PaydaySettings) => {
       commitState((prev) => ({
@@ -592,6 +737,10 @@ export function useRoomTab() {
     deleteExpense,
     recordSettlement,
     deleteSettlement,
+    saveReminder,
+    markReminderDone,
+    reopenReminder,
+    deleteReminder,
     updatePaydaySettings,
   };
 }

@@ -2,6 +2,7 @@ import type {
   Expense,
   HolidayApiResponse,
   Member,
+  Reminder,
   RoomSnapshot,
   Settlement,
   SyncOperation,
@@ -78,6 +79,20 @@ export function applyOperationLocally(
       );
       return { ...state, settlements: next };
     }
+
+    case "UPSERT_REMINDER": {
+      const next = upsertByTimestamp(state.reminders, op.payload);
+      return { ...state, reminders: next };
+    }
+
+    case "DELETE_REMINDER": {
+      const next = state.reminders.map((r) =>
+        r.id === op.payload.id && r.updatedAt <= op.payload.updatedAt
+          ? { ...r, deletedAt: op.payload.deletedAt, updatedAt: op.payload.updatedAt }
+          : r,
+      );
+      return { ...state, reminders: next };
+    }
   }
 }
 
@@ -117,6 +132,7 @@ export function mergeServerSnapshot(
     members: snapshot.members,
     expenses: [...snapshot.expenses].sort(sortByDateDesc),
     settlements: [...snapshot.settlements].sort(sortByDateDesc),
+    reminders: Array.isArray(snapshot.reminders) ? snapshot.reminders : [],
     outbox: remainingOutbox,
     lastSyncedAt: snapshot.serverTime,
   };
@@ -246,6 +262,22 @@ export function createLocalSettlement(
     createdAt?: number;
   },
 ): Settlement {
+  const now = Date.now();
+  return {
+    ...params,
+    id: params.id ?? crypto.randomUUID(),
+    createdAt: params.createdAt ?? now,
+    updatedAt: now,
+    deletedAt: null,
+  };
+}
+
+export function createLocalReminder(
+  params: Omit<Reminder, "id" | "createdAt" | "updatedAt" | "deletedAt"> & {
+    id?: string;
+    createdAt?: number;
+  },
+): Reminder {
   const now = Date.now();
   return {
     ...params,

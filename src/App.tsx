@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  Bell,
   CalendarDays,
   CloudOff,
   History,
@@ -7,19 +8,22 @@ import {
   Settings,
   Wallet,
 } from "lucide-react";
+import { EventsTab } from "./components/EventsTab";
 import { ExpenseModal } from "./components/ExpenseModal";
 import { HistoryTab } from "./components/HistoryTab";
 import { OnboardingView } from "./components/OnboardingView";
 import { PaydayTab } from "./components/PaydayTab";
+import { ReminderModal } from "./components/ReminderModal";
 import { RoomSettingsModal } from "./components/RoomSettingsModal";
 import { SettleModal } from "./components/SettleModal";
 import { SplitTab } from "./components/SplitTab";
-import { useRoomTab } from "./lib/useRoomTab";
+import { useRoomTab, type ToastMessage } from "./lib/useRoomTab";
 import {
   formatIsoDateShort,
   getNextPayday,
   todayInYangon,
 } from "./shared/payday";
+import { computeReminderOccurrence } from "./shared/reminders";
 import {
   calculateMonthSpend,
   calculateRoomBalances,
@@ -27,9 +31,9 @@ import {
   simplifyDebts,
   type TransferInstruction,
 } from "./shared/settlement";
-import type { Expense } from "./shared/types";
+import type { Expense, Reminder } from "./shared/types";
 
-type AppTab = "split" | "history" | "payday";
+type AppTab = "split" | "events" | "history" | "payday";
 
 export default function App() {
   const {
@@ -54,16 +58,38 @@ export default function App() {
     deleteExpense,
     recordSettlement,
     deleteSettlement,
+    saveReminder,
+    markReminderDone,
+    reopenReminder,
+    deleteReminder,
     updatePaydaySettings,
   } = useRoomTab();
 
-  const [activeTab, setActiveTab] = useState<AppTab>("split");
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#events") {
+      return "events";
+    }
+    return "split";
+  });
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [suggestedTransfer, setSuggestedTransfer] =
     useState<TransferInstruction | null>(null);
+  const [showReminderModal, setShowReminderModal] = useState(false);
+  const [editingReminder, setEditingReminder] = useState<Reminder | null>(null);
   const [showRoomSettings, setShowRoomSettings] = useState(false);
+
+  // Navigate to Events tab if opened from a push notification (#events)
+  useEffect(() => {
+    const onHashChange = () => {
+      if (window.location.hash === "#events") {
+        setActiveTab("events");
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   const initialJoinCode = useMemo(() => {
     if (typeof window === "undefined") return "";
@@ -87,6 +113,13 @@ export default function App() {
       getNextPayday(state.holidayCache.holidays, state.paydaySettings, today),
     [state.holidayCache.holidays, state.paydaySettings, today],
   );
+
+  const dueEventsBadgeCount = useMemo(() => {
+    return state.reminders
+      .filter((r) => r.deletedAt == null)
+      .map((r) => computeReminderOccurrence(r, today))
+      .filter((o) => o.status === "overdue" || o.status === "today").length;
+  }, [state.reminders, today]);
 
   const balances = useMemo(
     () =>
@@ -124,7 +157,7 @@ export default function App() {
           onLookupRoom={lookupRoom}
           onCompleteJoin={completeJoinRoom}
         />
-        {toast && <ToastBanner text={toast.text} />}
+        {toast && <ToastBanner toast={toast} />}
       </>
     );
   }
@@ -191,11 +224,7 @@ export default function App() {
                 }`}
               />
             )}
-            {pendingCount > 0
-              ? `${pendingCount}`
-              : !isOnline
-                ? "Offline"
-                : ""}
+            {pendingCount > 0 ? `${pendingCount}` : !isOnline ? "Offline" : ""}
           </button>
 
           <button
@@ -242,6 +271,29 @@ export default function App() {
           />
         )}
 
+        {activeTab === "events" && (
+          <EventsTab
+            roomCode={room.code}
+            roomPin={state.roomPin}
+            currency={room.currency}
+            currentMemberId={state.currentMemberId}
+            members={state.members}
+            reminders={state.reminders}
+            isOnline={isOnline}
+            onAddReminder={() => {
+              setEditingReminder(null);
+              setShowReminderModal(true);
+            }}
+            onEditReminder={(reminder) => {
+              setEditingReminder(reminder);
+              setShowReminderModal(true);
+            }}
+            onMarkDone={markReminderDone}
+            onReopen={reopenReminder}
+            onNotify={showToast}
+          />
+        )}
+
         {activeTab === "history" && (
           <HistoryTab
             currency={room.currency}
@@ -268,16 +320,17 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Tab Navigation */}
+      {/* Bottom Tab Navigation (4 clean tabs) */}
       <nav className="fixed bottom-0 inset-x-0 z-30 bg-card/95 backdrop-blur-md border-t border-border safe-bottom">
-        <div className="max-w-md mx-auto grid grid-cols-3 h-16">
+        <div className="max-w-md mx-auto grid grid-cols-4 h-16">
           {(
             [
-              ["split", "Split", Wallet],
-              ["history", "History", History],
-              ["payday", "Payday", CalendarDays],
+              ["split", "Split", Wallet, 0],
+              ["events", "Events", Bell, dueEventsBadgeCount],
+              ["history", "History", History, 0],
+              ["payday", "Payday", CalendarDays, 0],
             ] as const
-          ).map(([id, label, Icon]) => {
+          ).map(([id, label, Icon, badgeCount]) => {
             const active = activeTab === id;
             return (
               <button
@@ -285,10 +338,17 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab(id)}
                 className={`flex flex-col items-center justify-center gap-1 transition ${
-                  active ? "text-brand" : "text-muted hover:text-ink"
+                  active ? "text-ink" : "text-muted hover:text-ink"
                 }`}
               >
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 2} />
+                <span className="relative">
+                  <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                  {badgeCount > 0 && (
+                    <span className="absolute -top-1 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                      {badgeCount}
+                    </span>
+                  )}
+                </span>
                 <span className="text-[11px] font-semibold">{label}</span>
               </button>
             );
@@ -326,6 +386,19 @@ export default function App() {
         />
       )}
 
+      {showReminderModal && (
+        <ReminderModal
+          currency={room.currency}
+          editingReminder={editingReminder}
+          onClose={() => {
+            setShowReminderModal(false);
+            setEditingReminder(null);
+          }}
+          onSave={saveReminder}
+          onDelete={deleteReminder}
+        />
+      )}
+
       {showRoomSettings && (
         <RoomSettingsModal
           room={room}
@@ -342,15 +415,24 @@ export default function App() {
         />
       )}
 
-      {toast && <ToastBanner text={toast.text} />}
+      {toast && <ToastBanner toast={toast} />}
     </div>
   );
 }
 
-function ToastBanner({ text }: { text: string }) {
+function ToastBanner({ toast }: { toast: ToastMessage }) {
   return (
-    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-ink text-surface text-xs font-semibold shadow-lg whitespace-nowrap">
-      {text}
+    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 pl-4 pr-3 py-2 rounded-full bg-ink text-surface text-xs font-semibold shadow-lg flex items-center gap-3 whitespace-nowrap">
+      <span>{toast.text}</span>
+      {toast.actionLabel && toast.onAction && (
+        <button
+          type="button"
+          onClick={toast.onAction}
+          className="px-2.5 py-0.5 rounded-full bg-surface text-ink text-xs font-bold"
+        >
+          {toast.actionLabel}
+        </button>
+      )}
     </div>
   );
 }

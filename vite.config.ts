@@ -12,6 +12,7 @@ export default defineConfig({
       includeAssets: [
         "favicon.svg",
         "apple-touch-icon.png",
+        "push-sw.js",
         "icons/icon-192.png",
         "icons/icon-512.png",
         "icons/icon-512-maskable.png",
@@ -46,6 +47,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ["/push-sw.js"],
         globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],
